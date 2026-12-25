@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
 import { NobleTransport } from '../../src/acaia/NobleTransport';
 import { normalizeScaleAddress } from '../../src/acaia/types';
 import type { Noble, NobleCharacteristic, NoblePeripheral } from '../../src/acaia/types';
@@ -8,21 +9,22 @@ vi.stubGlobal('window', globalThis);
 function createPeripheral(
 	localName: string,
 	address = `${localName}-address`,
-): NoblePeripheral & { disconnect: ReturnType<typeof vi.fn> } {
-	return {
+) {
+	const advertisement: NoblePeripheral['advertisement'] = { localName };
+	const peripheral = Object.assign(new EventEmitter(), {
 		uuid: `${localName}-uuid`,
 		id: `${localName}-id`,
 		address,
 		state: 'disconnected',
-		advertisement: { localName },
+		rssi: -62,
+		advertisement,
 		connectAsync: vi.fn().mockResolvedValue(undefined),
 		disconnectAsync: vi.fn().mockResolvedValue(undefined),
 		disconnect: vi.fn<() => void>(),
 		discoverSomeServicesAndCharacteristicsAsync: vi.fn().mockResolvedValue({ characteristics: [] }),
-		on: vi.fn(),
-		once: vi.fn(),
-		removeAllListeners: vi.fn(),
-	};
+	});
+	vi.spyOn(peripheral, 'removeAllListeners');
+	return peripheral;
 }
 
 function createNoble(initialListeners: Record<string, ((...args: unknown[]) => void)[]> = {}) {
@@ -123,6 +125,59 @@ describe('NobleTransport', () => {
 		await expect(transport.scanForScale(['aabbccddeeff'])).resolves.toMatchObject({
 			address: 'AA:BB:CC:DD:EE:FF',
 		});
+	});
+
+	it('logs the advertisement RSSI in both scan flows', async () => {
+		const scale = createPeripheral('PEARLS-TEST');
+		const noble = createNoble();
+		const log = vi.fn();
+		const transport = new NobleTransport({
+			nobleFactory: () => noble,
+			onPoweredOff: vi.fn(),
+			onDisconnect: vi.fn(),
+			onData: vi.fn(),
+			log,
+		});
+		transport.initialize();
+		noble.startScanning.mockImplementation(() => noble.emit('discover', scale));
+
+		await transport.scanForScale([scale.address]);
+		expect(log).toHaveBeenCalledWith(expect.stringContaining('-62'));
+		log.mockClear();
+		transport.startCollectScan(vi.fn());
+		transport.stopCollectScan();
+		expect(log).toHaveBeenCalledWith(expect.stringContaining('-62'));
+	});
+
+	it.each(['services', 'characteristics', 'missing characteristics'])('logs the discovery phase for %s', async (failure) => {
+		const scale = createPeripheral('PEARLS-TEST');
+		const noble = createNoble();
+		const log = vi.fn();
+		const transport = new NobleTransport({
+			nobleFactory: () => noble,
+			onPoweredOff: vi.fn(),
+			onDisconnect: vi.fn(),
+			onData: vi.fn(),
+			log,
+		});
+		transport.initialize();
+		noble.startScanning.mockImplementation(() => noble.emit('discover', scale));
+		await transport.scanForScale([scale.address]);
+		scale.discoverSomeServicesAndCharacteristicsAsync.mockImplementation(async () => {
+			if (failure !== 'services') scale.emit('servicesDiscover', [{}]);
+			if (failure === 'missing characteristics') return { characteristics: [] };
+			throw new Error('GATT unavailable');
+		});
+
+		const discovery = transport.discoverCharacteristics(10000);
+		if (failure === 'missing characteristics') {
+			await expect(discovery).resolves.toMatchObject({ ready: false });
+			expect(log).toHaveBeenCalledWith(expect.stringMatching(/failed.*characteristics/));
+		} else {
+			await expect(discovery).rejects.toThrow('GATT unavailable');
+			expect(log).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`failed.*${failure}.*GATT unavailable`)));
+		}
+		expect(scale.listenerCount('servicesDiscover')).toBe(0);
 	});
 
 	it('targeted scan skips a prefix-matching scale whose address is not registered', async () => {
@@ -311,5 +366,40 @@ describe('NobleTransport', () => {
 
 		await expect(discoveryPromise).resolves.toMatchObject({ ready: false });
 		expect(transport.canWrite).toBe(false);
+	});
+
+	it('disarms discovery observation and timeout when reusing the peripheral after teardown', async () => {
+		vi.useFakeTimers();
+		const scale = createPeripheral('PEARLS-TEST');
+		const noble = createNoble();
+		const transport = new NobleTransport({
+			nobleFactory: () => noble,
+			onPoweredOff: vi.fn(),
+			onDisconnect: vi.fn(),
+			onData: vi.fn(),
+		});
+		try {
+			transport.initialize();
+			noble.startScanning.mockImplementation(() => noble.emit('discover', scale));
+			await transport.scanForScale([scale.address]);
+			await transport.connectPeripheral(10000);
+			let finishDiscovery!: () => void;
+			scale.discoverSomeServicesAndCharacteristicsAsync.mockImplementationOnce(
+				() => new Promise((resolve) => { finishDiscovery = () => resolve({ characteristics: [] }); }),
+			);
+			const oldDiscovery = transport.discoverCharacteristics(10000);
+			transport.disconnectSync();
+
+			await transport.scanForScale([scale.address]);
+			await transport.connectPeripheral(10000);
+			await vi.advanceTimersByTimeAsync(10000);
+			expect(scale.disconnect).toHaveBeenCalledOnce();
+			expect(scale.listenerCount('servicesDiscover')).toBe(0);
+			finishDiscovery();
+			await expect(oldDiscovery).resolves.toMatchObject({ ready: false });
+		} finally {
+			transport.dispose();
+			vi.useRealTimers();
+		}
 	});
 });

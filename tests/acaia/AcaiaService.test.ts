@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
 import { AcaiaService } from '../../src/acaia/AcaiaService';
 import type { DiscoveredScale } from '../../src/acaia/NobleTransport';
 import { encodeTare, encodeHeartbeat, encodeIdentify, encodeGetSettings } from '../../src/acaia/protocol';
@@ -42,11 +43,11 @@ function createMockNotifyChar() {
 }
 
 function createMockPeripheral(writeChar = createMockWriteChar(), notifyChar = createMockNotifyChar()) {
-	const onceCallbacks: Record<string, (...args: unknown[]) => void> = {};
-	return {
+	return Object.assign(new EventEmitter(), {
 		uuid: 'test-uuid',
 		address: '00:00:00:00:00:00',
 		state: 'disconnected',
+		rssi: -60,
 		advertisement: { localName: 'PEARLS-TEST' },
 		connectAsync: vi.fn().mockResolvedValue(undefined),
 		disconnectAsync: vi.fn().mockResolvedValue(undefined),
@@ -54,14 +55,9 @@ function createMockPeripheral(writeChar = createMockWriteChar(), notifyChar = cr
 		discoverSomeServicesAndCharacteristicsAsync: vi.fn().mockResolvedValue({
 			characteristics: [writeChar, notifyChar],
 		}),
-		once: vi.fn((event: string, cb: (...args: unknown[]) => void) => {
-			onceCallbacks[event] = cb;
-		}),
-		removeAllListeners: vi.fn(),
-		_onceCallbacks: onceCallbacks,
 		_writeChar: writeChar,
 		_notifyChar: notifyChar,
-	};
+	});
 }
 
 function createMockNoble(peripheral: ReturnType<typeof createMockPeripheral>) {
@@ -99,9 +95,9 @@ function collectStates(service: AcaiaService): AcaiaState[] {
 	return states;
 }
 
-function triggerDisconnect(peripheral: ReturnType<typeof createMockPeripheral>): void {
-	const cb = peripheral._onceCallbacks['disconnect'];
-	if (cb) cb();
+function triggerDisconnect(peripheral: ReturnType<typeof createMockPeripheral>, reason = 'link lost'): void {
+	peripheral.state = 'disconnected';
+	peripheral.emit('disconnect', reason);
 }
 
 describe('AcaiaService targeted connect', () => {
@@ -389,6 +385,298 @@ describe('AcaiaService reconnect', () => {
 			expect(service.currentReconnectAttempt).toBe(0);
 			await vi.advanceTimersByTimeAsync(20000);
 			expect(service.state).toBe('idle');
+		} finally {
+			service.destroy();
+			vi.useRealTimers();
+		}
+	});
+});
+
+describe('AcaiaService link loss during connection setup', () => {
+	function createConnection() {
+		vi.useFakeTimers();
+		const peripheral = createMockPeripheral();
+		const noble = createMockNoble(peripheral);
+		const service = new AcaiaService({ nobleFactory: () => noble });
+		const states = collectStates(service);
+		const errors = vi.fn();
+		service.on('error', errors);
+		return { peripheral, noble, service, states, errors };
+	}
+
+	it.each(['link drop', 'discovery error'])('handles a drop on the retried link after a first %s', async (failure) => {
+		const { peripheral, service, states } = createConnection();
+		let rejectDiscovery!: (error: Error) => void;
+		peripheral.discoverSomeServicesAndCharacteristicsAsync.mockImplementationOnce(
+			() => new Promise((_, reject) => { rejectDiscovery = reject; }),
+		);
+		peripheral.disconnectAsync.mockImplementation(async () => triggerDisconnect(peripheral));
+		try {
+			const connection = service.connect([peripheral.address]);
+			await vi.advanceTimersByTimeAsync(0);
+			const firstWatcher = peripheral.listeners('disconnect')[0];
+			if (failure === 'link drop') triggerDisconnect(peripheral);
+			rejectDiscovery(new Error('First discovery failed'));
+			await vi.advanceTimersByTimeAsync(499);
+			expect(peripheral.connectAsync).toHaveBeenCalledOnce();
+			await vi.advanceTimersByTimeAsync(151);
+			await connection;
+			expect(states).toEqual(['scanning', 'connecting', 'connected']);
+			expect(peripheral.connectAsync).toHaveBeenCalledTimes(2);
+
+			triggerDisconnect(peripheral);
+			triggerDisconnect(peripheral);
+			expect(states.slice(3)).toEqual(['disconnected', 'reconnecting']);
+			expect(service.currentReconnectAttempt).toBe(1);
+			expect(peripheral.listenerCount('disconnect')).toBe(0);
+			await vi.advanceTimersByTimeAsync(1150);
+			expect(service.state).toBe('connected');
+			expect(peripheral.listenerCount('disconnect')).toBe(1);
+			firstWatcher();
+			expect(service.state).toBe('connected');
+		} finally {
+			service.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it.each(['targeted handshake', 'picker subscription'])('fails a manual %s promptly on a drop', async (stage) => {
+		const { peripheral, service, states, errors } = createConnection();
+		const found: DiscoveredScale[] = [];
+		let rejectOperation!: (error: Error) => void;
+		const pendingOperation = () => new Promise<void>((_, reject) => {
+			rejectOperation = reject;
+		});
+		try {
+			let connection: Promise<void>;
+			if (stage === 'targeted handshake') {
+				peripheral._writeChar.writeAsync.mockImplementationOnce(pendingOperation);
+				connection = service.connect([peripheral.address]);
+			} else {
+				peripheral._notifyChar.subscribeAsync.mockImplementationOnce(pendingOperation);
+				await service.startPickerScan((scale) => found.push(scale));
+				connection = service.connectToScale(found[0]);
+			}
+			await vi.advanceTimersByTimeAsync(0);
+			expect(stage === 'targeted handshake' ? peripheral._writeChar.writeAsync : peripheral._notifyChar.subscribeAsync)
+				.toHaveBeenCalledOnce();
+			triggerDisconnect(peripheral);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(service.state).toBe('idle');
+			await connection;
+			expect(errors).toHaveBeenCalledOnce();
+			expect(states).toEqual(['scanning', 'connecting', 'idle']);
+			rejectOperation(new Error('Old operation failed'));
+			await vi.advanceTimersByTimeAsync(0);
+			expect(vi.getTimerCount()).toBe(0);
+			expect(peripheral.connectAsync).toHaveBeenCalledOnce();
+		} finally {
+			service.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it('continues reconnect backoff when a link drops during an automatic handshake', async () => {
+		const { peripheral, service, states, errors } = createConnection();
+		try {
+			const connection = service.connect([peripheral.address]);
+			await vi.advanceTimersByTimeAsync(150);
+			await connection;
+			triggerDisconnect(peripheral);
+			peripheral._writeChar.writeAsync.mockImplementationOnce(() => new Promise(() => {}));
+			await vi.advanceTimersByTimeAsync(1000);
+			expect(service.state).toBe('connecting');
+
+			triggerDisconnect(peripheral);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(service.state).toBe('reconnecting');
+			expect(service.currentReconnectAttempt).toBe(2);
+			expect(errors).toHaveBeenCalledOnce();
+			expect(states.filter((state) => state === 'disconnected')).toHaveLength(1);
+			await vi.advanceTimersByTimeAsync(1999);
+			expect(peripheral.connectAsync).toHaveBeenCalledTimes(2);
+			await vi.advanceTimersByTimeAsync(151);
+			expect(service.state).toBe('connected');
+		} finally {
+			service.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it.each(['disconnect', 'cancel', 'power off', 'destroy'])('stops handshake on %s even if the old write succeeds', async (action) => {
+		const { peripheral, noble, service, states } = createConnection();
+		let resolveWrite!: () => void;
+		peripheral._writeChar.writeAsync.mockImplementationOnce(
+			() => new Promise<void>((resolve) => { resolveWrite = resolve; }),
+		);
+		try {
+			const connection = service.connect([peripheral.address]);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(peripheral._writeChar.writeAsync).toHaveBeenCalledOnce();
+			switch (action) {
+				case 'disconnect': service.disconnect(); break;
+				case 'cancel': await service.cancelConnect(); break;
+				case 'power off':
+					for (const listener of noble._listeners.stateChange) listener('poweredOff');
+					break;
+				case 'destroy': service.destroy(); break;
+			}
+			resolveWrite();
+			await vi.advanceTimersByTimeAsync(0);
+			await connection;
+			expect(service.state).toBe('idle');
+			expect(states).not.toContain('connected');
+			expect(peripheral._writeChar.writeAsync).toHaveBeenCalledOnce();
+			expect(vi.getTimerCount()).toBe(0);
+		} finally {
+			service.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it.each(['late event', 'no event'])('opens a new link after teardown with %s from the old disconnect', async (event) => {
+		const { peripheral, service, errors } = createConnection();
+		let rejectOldWrite!: (error: Error) => void;
+		let resolveConnect!: () => void;
+		peripheral._writeChar.writeAsync.mockImplementationOnce(
+			() => new Promise((_, reject) => { rejectOldWrite = reject; }),
+		);
+		peripheral.disconnect.mockImplementation(() => { peripheral.state = 'disconnecting'; });
+		try {
+			const oldConnection = service.connect([peripheral.address]);
+			await vi.advanceTimersByTimeAsync(0);
+			service.disconnect();
+			peripheral.connectAsync.mockImplementationOnce(
+				() => new Promise<void>((resolve) => { resolveConnect = resolve; }),
+			);
+			const newConnection = service.connect([peripheral.address]);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(peripheral.connectAsync).toHaveBeenCalledTimes(2);
+			expect(peripheral.listenerCount('disconnect')).toBe(0);
+
+			if (event === 'late event') triggerDisconnect(peripheral);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(service.state).toBe('connecting');
+			resolveConnect();
+			await vi.advanceTimersByTimeAsync(150);
+			await newConnection;
+			rejectOldWrite(new Error('Old write failed'));
+			await oldConnection;
+			await vi.advanceTimersByTimeAsync(0);
+			expect(service.state).toBe('connected');
+			expect(peripheral.listenerCount('disconnect')).toBe(1);
+			expect(errors).not.toHaveBeenCalled();
+			triggerDisconnect(peripheral);
+			expect(service.state).toBe('reconnecting');
+		} finally {
+			service.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it('requests a native disconnect after a drop reported by adapter cleanup', async () => {
+		const { peripheral, service } = createConnection();
+		try {
+			const connection = service.connect([peripheral.address]);
+			await vi.advanceTimersByTimeAsync(150);
+			await connection;
+
+			triggerDisconnect(peripheral, 'cleanup');
+
+			expect(peripheral.disconnect).toHaveBeenCalledOnce();
+		} finally {
+			service.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it('ignores a connect that resolves after teardown and replacement', async () => {
+		const { peripheral, service, errors } = createConnection();
+		let resolveOldConnect!: () => void;
+		peripheral.connectAsync.mockImplementationOnce(
+			() => new Promise<void>((resolve) => { resolveOldConnect = resolve; }),
+		);
+		try {
+			const oldConnection = service.connect([peripheral.address]);
+			await vi.advanceTimersByTimeAsync(0);
+			service.disconnect();
+
+			const newConnection = service.connect([peripheral.address]);
+			await vi.advanceTimersByTimeAsync(150);
+			expect(service.state).toBe('connected');
+			await newConnection;
+			resolveOldConnect();
+			await oldConnection;
+			expect(service.state).toBe('connected');
+			expect(peripheral.listenerCount('disconnect')).toBe(1);
+			expect(peripheral.discoverSomeServicesAndCharacteristicsAsync).toHaveBeenCalledOnce();
+			expect(errors).not.toHaveBeenCalled();
+		} finally {
+			service.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it('does not let a late cancel acknowledgment overwrite a newer connection', async () => {
+		const { peripheral, service } = createConnection();
+		let acknowledgeCancel!: () => void;
+		peripheral._writeChar.writeAsync.mockImplementationOnce(() => new Promise(() => {}));
+		peripheral.disconnectAsync.mockImplementationOnce(
+			() => new Promise<void>((resolve) => { acknowledgeCancel = resolve; }),
+		);
+		try {
+			const oldConnection = service.connect([peripheral.address]);
+			await vi.advanceTimersByTimeAsync(0);
+			const cancel = service.cancelConnect();
+			service.disconnect();
+			const newConnection = service.connect([peripheral.address]);
+			await vi.advanceTimersByTimeAsync(150);
+			await Promise.all([oldConnection, newConnection]);
+			expect(service.state).toBe('connected');
+
+			acknowledgeCancel();
+			await cancel;
+			expect(service.state).toBe('connected');
+		} finally {
+			service.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it('does not let an old power-off write tear down a replacement link', async () => {
+		const { peripheral, service } = createConnection();
+		let resolvePowerOff!: () => void;
+		try {
+			const connection = service.connect([peripheral.address]);
+			await vi.advanceTimersByTimeAsync(150);
+			await connection;
+			peripheral._writeChar.writeAsync.mockImplementationOnce(
+				() => new Promise<void>((resolve) => { resolvePowerOff = resolve; }),
+			);
+			const powerOff = service.powerOff();
+			service.disconnect();
+			const newConnection = service.connect([peripheral.address]);
+			await vi.advanceTimersByTimeAsync(150);
+			await newConnection;
+
+			resolvePowerOff();
+			await vi.advanceTimersByTimeAsync(500);
+			await powerOff;
+			expect(service.state).toBe('connected');
+		} finally {
+			service.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it('preserves successful setup after one handshake write failure with no drop', async () => {
+		const { peripheral, service } = createConnection();
+		try {
+			peripheral._writeChar.writeAsync.mockRejectedValueOnce(new Error('Write failed'));
+			const connection = service.connect([peripheral.address]);
+			await vi.advanceTimersByTimeAsync(100);
+			await connection;
+			expect(service.state).toBe('connected');
 		} finally {
 			service.destroy();
 			vi.useRealTimers();

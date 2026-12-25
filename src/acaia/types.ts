@@ -29,6 +29,7 @@ export interface NoblePeripheral {
 	uuid: string;
 	id?: string;
 	address: string;
+	rssi: number;
 	state: string;
 	advertisement: { localName?: string };
 	connectAsync(): Promise<void>;
@@ -38,8 +39,10 @@ export interface NoblePeripheral {
 		serviceUUIDs: string[],
 		characteristicUUIDs: string[],
 	): Promise<{ characteristics: NobleCharacteristic[] }>;
-	on(event: 'disconnect', listener: () => void): this;
-	once(event: 'disconnect', listener: () => void): this;
+	on(event: 'servicesDiscover', listener: (services: unknown[], error?: unknown) => void): this;
+	once(event: 'disconnect', listener: (reason?: string) => void): this;
+	removeListener(event: 'disconnect', listener: (reason?: string) => void): this;
+	removeListener(event: 'servicesDiscover', listener: (services: unknown[], error?: unknown) => void): this;
 	removeAllListeners(event?: string): this;
 }
 
