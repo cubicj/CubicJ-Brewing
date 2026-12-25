@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 import { BrewFlowState } from '../../../src/brew/BrewFlowState';
 import { BrewProfileRecorder } from '../../../src/views/BrewProfileRecorder';
@@ -121,6 +122,64 @@ function makeContext(selection: Partial<BrewFlowState['selection']>): StepRender
 	ctx.flowState.selection = { ...ctx.flowState.selection, ...selection };
 	return ctx;
 }
+
+describe('renderSaving memo resize', () => {
+	it('applies each new height without a transition and restores the transition afterwards', () => {
+		let resize = () => {};
+		vi.stubGlobal(
+			'ResizeObserver',
+			class {
+				constructor(callback: ResizeObserverCallback) {
+					resize = () => callback([], this);
+				}
+				observe() {}
+				unobserve() {}
+				disconnect() {}
+			},
+		);
+		const style = document.head.createEl('style', { text: readFileSync('src/styles/base.css', 'utf8') });
+		const view = document.body.createDiv({ cls: 'cubicj-brewing-view' });
+		try {
+			const body = view.createDiv({ cls: 'brew-accordion-body is-open' });
+			let scrollHeight = 0;
+			const layouts: Array<{ maxHeight: string; transition: string }> = [];
+			const readStyle = () => {
+				const { maxHeight, transition } = getComputedStyle(body);
+				return { maxHeight, transition };
+			};
+			Object.defineProperty(body, 'scrollHeight', { get: () => scrollHeight });
+			Object.defineProperty(body, 'offsetHeight', {
+				get: () => {
+					layouts.push(readStyle());
+					return scrollHeight;
+				},
+			});
+			const idleTransition = readStyle().transition;
+			expect(idleTransition).toContain('max-height');
+			renderSaving(body.createDiv(), makeContext({}));
+
+			resize();
+			resize();
+			expect(readStyle().maxHeight).toBe('0px');
+
+			body.addClass('is-height-unlocked');
+			for (const height of [180, 240]) {
+				scrollHeight = height;
+				resize();
+				expect(readStyle()).toEqual({ maxHeight: `${height}px`, transition: idleTransition });
+			}
+
+			expect(layouts).toEqual([
+				{ maxHeight: '180px', transition: 'none' },
+				{ maxHeight: '240px', transition: 'none' },
+			]);
+		} finally {
+			view.remove();
+			style.remove();
+			vi.unstubAllGlobals();
+		}
+	});
+});
 
 describe('renderSaving bean weight deduction', () => {
 	it('deducts the dose from the bean weight after a successful save', async () => {

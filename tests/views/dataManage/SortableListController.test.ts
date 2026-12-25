@@ -26,9 +26,11 @@ async function flushPromises(): Promise<void> {
 }
 
 describe('SortableListController', () => {
-	it('reorders items and persists after a completed drag', async () => {
+	it.each(['main', 'pop-out'])('reorders items and persists after a completed drag in the %s window', async (location) => {
+		const frame = location === 'pop-out' ? document.body.createEl('iframe') : null;
+		const doc = frame?.contentDocument ?? document;
 		const listEl = createContainer();
-		document.body.appendChild(listEl);
+		doc.body.appendChild(listEl);
 		const items = ['first', 'second', 'third'];
 		const saveEquipment = vi.fn().mockResolvedValue(undefined);
 		const renderItems = vi.fn(() => renderRows(listEl, items));
@@ -36,8 +38,8 @@ describe('SortableListController', () => {
 		const controller = new SortableListController({ listEl, items, renderItems, saveEquipment });
 
 		pointer(listEl.querySelectorAll('.dm-equip-row')[0], 'pointerdown', 0);
-		pointer(document, 'pointermove', 40);
-		pointer(document, 'pointerup', 40);
+		pointer(doc, 'pointermove', 40);
+		pointer(doc, 'pointerup', 40);
 		await flushPromises();
 
 		expect(items).toEqual(['second', 'third', 'first']);
@@ -45,6 +47,7 @@ describe('SortableListController', () => {
 
 		controller.dispose();
 		listEl.remove();
+		frame?.remove();
 	});
 
 	it('cancels an in-flight drag on dispose without persisting later document events', async () => {

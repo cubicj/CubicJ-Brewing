@@ -11,7 +11,12 @@ export interface WeightPopoverHandle {
 	close(): void;
 }
 
-let activeWeightPopover: WeightPopoverHandle | null = null;
+let activeWeightPopover: (WeightPopoverHandle & { element: HTMLElement }) | null = null;
+
+export function getActiveWeightPopover(): HTMLElement | null {
+	const element = activeWeightPopover?.element;
+	return element?.isConnected ? element : null;
+}
 
 export function openWeightPopover(
 	anchor: HTMLElement,
@@ -23,14 +28,16 @@ export function openWeightPopover(
 ): WeightPopoverHandle {
 	activeWeightPopover?.close();
 
-	const popover = document.body.createDiv({ cls: 'bean-weight-popover' });
+	const doc = anchor.ownerDocument;
+	const ownerWindow = doc.defaultView ?? window;
+	const popover = doc.body.createDiv({ cls: 'bean-weight-popover' });
 	if (options.inModal) popover.addClass('is-in-modal');
 	let closed = false;
 	let listenerTimer: number | null = null;
+	let positionFrame: number | null = null;
 
 	function onOutside(e: PointerEvent): void {
-		const target = e.target instanceof Node ? e.target : null;
-		if (!popover.contains(target) && target !== anchor) close();
+		if (e.target !== anchor && !e.composedPath().includes(popover)) close();
 	}
 
 	function close(): void {
@@ -41,12 +48,18 @@ export function openWeightPopover(
 			window.clearTimeout(listenerTimer);
 			listenerTimer = null;
 		}
-		document.removeEventListener('pointerdown', onOutside);
+		if (positionFrame !== null) {
+			ownerWindow.cancelAnimationFrame(positionFrame);
+			positionFrame = null;
+		}
+		doc.removeEventListener('pointerdown', onOutside);
+		ownerWindow.removeEventListener('pagehide', close);
 		if (activeWeightPopover === handle) activeWeightPopover = null;
 	}
 
-	const handle: WeightPopoverHandle = { close };
+	const handle = { close, element: popover };
 	activeWeightPopover = handle;
+	ownerWindow.addEventListener('pagehide', close);
 
 	const currentRow = popover.createDiv({ cls: 'bwp-current' });
 	currentRow.createSpan({ text: t('bean.remainingLabel') });
@@ -131,18 +144,19 @@ export function openWeightPopover(
 
 	listenerTimer = window.setTimeout(() => {
 		listenerTimer = null;
-		if (!closed) document.addEventListener('pointerdown', onOutside);
+		if (!closed) doc.addEventListener('pointerdown', onOutside);
 	}, 0);
 
 	const rect = anchor.getBoundingClientRect();
 	popover.style.top = `${rect.top}px`;
 	popover.style.left = `${rect.right}px`;
 
-	window.requestAnimationFrame(() => {
+	positionFrame = ownerWindow.requestAnimationFrame(() => {
+		positionFrame = null;
 		if (closed) return;
 		const popRect = popover.getBoundingClientRect();
-		const vw = window.innerWidth;
-		const vh = window.innerHeight;
+		const vw = ownerWindow.innerWidth;
+		const vh = ownerWindow.innerHeight;
 
 		let top = rect.top - popRect.height - 6;
 		let left = rect.left + rect.width / 2 - popRect.width / 2;

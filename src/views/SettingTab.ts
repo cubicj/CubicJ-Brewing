@@ -27,7 +27,7 @@ class FolderSuggest extends AbstractInputSuggest<TFolder> {
 			if (seen.has(f.path)) return;
 			seen.add(f.path);
 			if (f.path === '/') return;
-			if (f.path.toLowerCase().contains(lowerQuery)) {
+			if (f.path.toLowerCase().includes(lowerQuery)) {
 				folders.push(f);
 			}
 		});
@@ -57,7 +57,7 @@ class FileSuggest extends AbstractInputSuggest<TFile> {
 		const lowerQuery = query.toLowerCase();
 		return this.app.vault
 			.getMarkdownFiles()
-			.filter((f) => f.basename.toLowerCase().contains(lowerQuery) || f.path.toLowerCase().contains(lowerQuery))
+			.filter((f) => f.basename.toLowerCase().includes(lowerQuery) || f.path.toLowerCase().includes(lowerQuery))
 			.slice(0, 20);
 	}
 

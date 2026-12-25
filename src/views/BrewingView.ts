@@ -216,14 +216,14 @@ export class BrewingView extends ItemView {
 		this.scaleFindOtherBtn.addEventListener('click', () => {
 			void this.handleFindOtherClick();
 		});
-		this.scaleFindOtherBtn.setCssProps({ display: 'none' });
+		this.scaleFindOtherBtn.hidden = true;
 
 		this.scalePowerOffBtn = toolbar.createEl('button', {
 			text: t('toolbar.powerOff'),
 			cls: 'brewing-toolbar-btn brewing-power-off-btn',
 		});
 		this.scalePowerOffBtn.addEventListener('click', () => this.powerOff());
-		this.scalePowerOffBtn.setCssProps({ display: 'none' });
+		this.scalePowerOffBtn.hidden = true;
 
 		const rightGroup = toolbar.createDiv({ cls: 'brewing-toolbar-right' });
 

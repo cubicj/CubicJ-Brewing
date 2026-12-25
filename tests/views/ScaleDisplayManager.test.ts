@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeAll } from 'vitest';
 import { installPolyfills, createContainer } from '../helpers/obsidian-dom-polyfill';
 import { ScaleDisplayManager } from '../../src/views/ScaleDisplayManager';
 import { MAX_RECONNECT_ATTEMPTS } from '../../src/acaia/AcaiaService';
+import { readFileSync } from 'node:fs';
 
 const { tMock } = vi.hoisted(() => ({
 	tMock: vi.fn((key: string) => key),
@@ -23,7 +24,7 @@ function buildManager(reconnectAttempt = 0): {
 	const host = createContainer();
 	const connectBtn = host.createEl('button');
 	const powerOffBtn = host.createEl('button');
-	const findOtherBtn = host.createEl('button');
+	const findOtherBtn = host.createEl('button', { cls: 'brewing-toolbar-btn' });
 	const manager = new ScaleDisplayManager(connectBtn, powerOffBtn, findOtherBtn, {
 		onTimerClick: vi.fn(),
 		onTare: vi.fn(),
@@ -68,14 +69,24 @@ describe('ScaleDisplayManager reconnect status', () => {
 
 describe('ScaleDisplayManager find-other visibility', () => {
 	it('shows the find-other button only while scanning or reconnecting', () => {
-		const { manager, findOtherBtn } = buildManager();
-		manager.updateHeader('scanning');
-		expect(findOtherBtn.style.display).not.toBe('none');
-		manager.updateHeader('reconnecting');
-		expect(findOtherBtn.style.display).not.toBe('none');
-		for (const state of ['idle', 'connecting', 'connected', 'disconnected'] as const) {
-			manager.updateHeader(state);
-			expect(findOtherBtn.style.display).toBe('none');
+		const { manager, findOtherBtn, host } = buildManager();
+		const style = document.createElement('style');
+		const baseStyles = readFileSync('src/styles/base.css', 'utf8');
+		style.textContent = '.brewing-toolbar-btn { display: flex; }' + baseStyles;
+		document.head.appendChild(style);
+		document.body.appendChild(host);
+		try {
+			manager.updateHeader('scanning');
+			expect(getComputedStyle(findOtherBtn).display).toBe('flex');
+			manager.updateHeader('reconnecting');
+			expect(getComputedStyle(findOtherBtn).display).toBe('flex');
+			for (const state of ['idle', 'connecting', 'connected', 'disconnected'] as const) {
+				manager.updateHeader(state);
+				expect(getComputedStyle(findOtherBtn).display).toBe('none');
+			}
+		} finally {
+			host.remove();
+			style.remove();
 		}
 	});
 });

@@ -5,21 +5,21 @@ function applyPolyfills(el: HTMLElement): HTMLElement {
 	(el as any).__polyfilled = true;
 
 	(el as any).createDiv = function (this: HTMLElement, opts?: any) {
-		const div = document.createElement('div');
+		const div = this.ownerDocument.createElement('div');
 		applyOpts(div, opts);
 		this.appendChild(div);
 		return applyPolyfills(div);
 	};
 
 	(el as any).createEl = function (this: HTMLElement, tag: string, opts?: any) {
-		const child = document.createElement(tag);
+		const child = this.ownerDocument.createElement(tag);
 		applyOpts(child, opts);
 		this.appendChild(child);
 		return applyPolyfills(child as HTMLElement);
 	};
 
 	(el as any).createSpan = function (this: HTMLElement, opts?: any) {
-		const span = document.createElement('span');
+		const span = this.ownerDocument.createElement('span');
 		applyOpts(span, opts);
 		this.appendChild(span);
 		return applyPolyfills(span);
@@ -75,10 +75,15 @@ export function createContainer(): HTMLElement {
 	return applyPolyfills(el);
 }
 
-export function installPolyfills(): void {
-	if (!(HTMLElement.prototype as any).createDiv) {
-		applyPolyfills(HTMLElement.prototype);
+export function installElementPolyfills(doc: Document): void {
+	const prototype = doc.defaultView?.HTMLElement.prototype ?? HTMLElement.prototype;
+	if (!(prototype as any).createDiv) {
+		applyPolyfills(prototype);
 	}
+}
+
+export function installPolyfills(): void {
+	installElementPolyfills(document);
 	(globalThis as any).createEl = (tag: string) => applyPolyfills(document.createElement(tag));
 	(globalThis as any).createSvg = (tag: string) =>
 		applyPolyfills(document.createElementNS('http://www.w3.org/2000/svg', tag) as unknown as HTMLElement);

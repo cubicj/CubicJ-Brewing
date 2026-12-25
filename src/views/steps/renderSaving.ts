@@ -45,10 +45,14 @@ export function renderSaving(container: HTMLElement, ctx: StepRenderContext): vo
 			return;
 		}
 		const body = noteEl.closest<HTMLElement>('.brew-accordion-body');
-		if (body?.classList.contains('is-open') && body.style.maxHeight !== '0px') {
-			body.setCssStyles({ transition: 'none', maxHeight: body.scrollHeight + 'px' });
+		if (!body?.classList.contains('is-open')) return;
+		const maxHeight = body.style.maxHeight;
+		if (body.classList.contains('is-height-unlocked') || (maxHeight && maxHeight !== '0px')) {
+			body.addClass('is-transition-paused');
+			body.setCssStyles({ maxHeight: body.scrollHeight + 'px' });
+			body.removeClass('is-height-unlocked');
 			void body.offsetHeight;
-			body.setCssProps({ transition: '' });
+			body.removeClass('is-transition-paused');
 		}
 	});
 	ro.observe(noteEl);

@@ -83,7 +83,7 @@ export class BrewProfileChart {
 		this.canvas = container.createEl('canvas', { cls: 'brew-profile-canvas' });
 		this.canvas.height = height * devicePixelRatio;
 		this.canvas.setCssProps({ height: height + 'px' });
-		if (!scrollable) this.canvas.setCssProps({ width: '100%' });
+		if (!scrollable) this.canvas.addClass('is-fit-width');
 		this.ctx = this.canvas.getContext('2d')!;
 
 		if (scrollable) this.attachScrollControls(container);
@@ -96,7 +96,7 @@ export class BrewProfileChart {
 	private attachScrollControls(container: HTMLElement): void {
 		this.scrollContainer = container;
 		container.tabIndex = 0;
-		container.setCssProps({ outline: 'none' });
+		container.addClass('brew-profile-scrollable');
 		this.attachWheel(container);
 		this.attachKeyboard(container);
 		this.attachDragScroll(container);

@@ -50,7 +50,7 @@ export function renderFinishedBeanRow(container: HTMLElement, bean: BeanInfo, de
 	const statusBtn = row.createEl('button', { text: t('bean.repurchase'), cls: 'cb-bean-btn cb-bean-repurchase-btn' });
 	statusBtn.addEventListener('click', (e) => {
 		e.stopPropagation();
-		statusBtn.setCssProps({ display: 'none' });
+		statusBtn.hidden = true;
 
 		const dateRow = row.createDiv({ cls: 'cb-bean-date-row' });
 		const input = dateRow.createEl('input', { type: 'date' });
@@ -79,7 +79,7 @@ export function renderFinishedBeanRow(container: HTMLElement, bean: BeanInfo, de
 		const cancelBtn = btns.createEl('button', { text: t('common.cancel'), cls: 'cb-bean-btn' });
 		cancelBtn.addEventListener('click', () => {
 			dateRow.remove();
-			statusBtn.setCssProps({ display: '' });
+			statusBtn.hidden = false;
 		});
 	});
 

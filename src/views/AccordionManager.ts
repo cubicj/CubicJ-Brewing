@@ -122,15 +122,17 @@ export class AccordionManager {
 				}
 				if (!wasOpen) {
 					body.classList.add('is-open');
+					body.style.maxHeight = '';
 					const h = body.scrollHeight;
-					body.setCssStyles({ maxHeight: '0px' });
 					window.requestAnimationFrame(() => {
+						body.removeClass('is-height-unlocked');
 						body.setCssStyles({ maxHeight: h + 'px' });
 					});
 					const ref = body;
 					const onOpenEnd = (e: TransitionEvent) => {
 						if (e.propertyName === 'max-height') {
-							ref.setCssStyles({ maxHeight: 'none' });
+							ref.addClass('is-height-unlocked');
+							ref.style.maxHeight = '';
 							ref.removeEventListener('transitionend', onOpenEnd);
 							this.accordionEndListeners.delete(ref);
 						}
@@ -138,7 +140,8 @@ export class AccordionManager {
 					this.accordionEndListeners.set(body, onOpenEnd);
 					body.addEventListener('transitionend', onOpenEnd);
 				} else {
-					body.setCssStyles({ maxHeight: 'none' });
+					body.addClass('is-height-unlocked');
+					body.style.maxHeight = '';
 				}
 			} else {
 				if (wasOpen) {
@@ -148,17 +151,19 @@ export class AccordionManager {
 					}
 
 					body.setCssStyles({ maxHeight: body.scrollHeight + 'px' });
+					body.removeClass('is-height-unlocked');
 					void body.offsetHeight;
 					window.requestAnimationFrame(() => {
 						body.classList.remove('is-open');
-						body.setCssStyles({ maxHeight: '0px' });
+						body.removeClass('is-height-unlocked');
+						body.style.maxHeight = '';
 					});
 					const ref = body;
 					const onEnd = (e: TransitionEvent) => {
 						if (e.propertyName === 'max-height') {
 							this.cleanupPanel(i);
 							ref.empty();
-							ref.setCssStyles({ maxHeight: '' });
+							ref.style.maxHeight = '';
 							ref.removeEventListener('transitionend', onEnd);
 							this.accordionEndListeners.delete(ref);
 						}
@@ -226,7 +231,7 @@ export class AccordionManager {
 			!p ||
 			!this.expandedSteps.has(idx) ||
 			!p.body.classList.contains('is-open') ||
-			p.body.style.maxHeight !== 'none'
+			!p.body.classList.contains('is-height-unlocked')
 		) {
 			mutation();
 			return;
