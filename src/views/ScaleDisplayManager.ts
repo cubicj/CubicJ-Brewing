@@ -62,7 +62,7 @@ export class ScaleDisplayManager {
 		this.tareBtn.addEventListener('click', () => this.callbacks.onTare());
 
 		const connected = this.callbacks.isConnected();
-		this.scaleDataEl.setCssProps({ display: connected ? '' : 'none' });
+		this.scaleDataEl.hidden = !connected;
 		this.tareBtn.disabled = !connected;
 		this.timerBtn.disabled = !connected;
 		if (connected) {
@@ -82,8 +82,8 @@ export class ScaleDisplayManager {
 		this.scaleStatusEl.removeClass('brewing-error');
 
 		this.scaleNameEl.textContent = '';
-		this.powerOffBtn.setCssProps({ display: 'none' });
-		this.findOtherBtn.setCssProps({ display: 'none' });
+		this.powerOffBtn.hidden = true;
+		this.findOtherBtn.hidden = true;
 
 		switch (state) {
 			case 'idle':
@@ -95,7 +95,7 @@ export class ScaleDisplayManager {
 				this.scaleStatusEl.textContent = t('scale.scanning');
 				this.connectBtn.textContent = t('scale.scanCancel');
 				this.scaleBatteryEl.textContent = '';
-				this.findOtherBtn.setCssProps({ display: '' });
+				this.findOtherBtn.hidden = false;
 				break;
 			case 'connecting':
 				this.scaleStatusEl.textContent = t('scale.connecting');
@@ -106,7 +106,7 @@ export class ScaleDisplayManager {
 				this.scaleStatusEl.textContent = t('scale.connected');
 				if (scaleName) this.scaleNameEl.textContent = `· ${scaleName}`;
 				this.connectBtn.textContent = t('scale.disconnect');
-				this.powerOffBtn.setCssProps({ display: '' });
+				this.powerOffBtn.hidden = false;
 				break;
 			case 'disconnected':
 				this.scaleStatusEl.textContent = t('scale.disconnected');
@@ -118,7 +118,7 @@ export class ScaleDisplayManager {
 				this.scaleStatusEl.textContent = t('scale.reconnecting', { attempt, max: MAX_RECONNECT_ATTEMPTS });
 				this.connectBtn.textContent = t('scale.scanCancel');
 				this.scaleBatteryEl.textContent = '';
-				this.findOtherBtn.setCssProps({ display: '' });
+				this.findOtherBtn.hidden = false;
 				break;
 			}
 		}
@@ -128,7 +128,7 @@ export class ScaleDisplayManager {
 
 	updateControls(state: AcaiaState, resetTimer: () => void): void {
 		const connected = state === 'connected';
-		this.scaleDataEl.setCssProps({ display: connected ? '' : 'none' });
+		this.scaleDataEl.hidden = !connected;
 
 		if (this.tareBtn) this.tareBtn.disabled = !connected;
 		if (this.timerBtn) this.timerBtn.disabled = !connected;
@@ -145,7 +145,6 @@ export class ScaleDisplayManager {
 			if (state === 'disconnected') {
 				resetTimer();
 			}
-			this.scaleDataEl.setCssProps({ display: 'none' });
 		}
 
 		if (state === 'idle') {
@@ -154,7 +153,6 @@ export class ScaleDisplayManager {
 			this.weightEl?.removeClass('brewing-dimmed');
 			this.timerEl?.removeClass('brewing-dimmed');
 			resetTimer();
-			this.scaleDataEl.setCssProps({ display: 'none' });
 		}
 	}
 

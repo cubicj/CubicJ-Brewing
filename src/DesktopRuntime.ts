@@ -4,6 +4,7 @@ import type CubicJBrewingPlugin from './main';
 import { t } from './i18n/index';
 import { nodeRequire } from './nodeRequire';
 import { upsertScaleRegistration } from './services/scaleRegistry';
+import { getActiveWeightPopover } from './views/BeanWeightPopover';
 
 export class DesktopRuntime {
 	private beforeUnloadHandler: (() => void) | null = null;
@@ -73,23 +74,18 @@ export class DesktopRuntime {
 			},
 		});
 
-		const doAutoFill = () => {
-			const popoverBtn = document.querySelector<HTMLButtonElement>('.bwp-auto');
-			if (popoverBtn) {
-				popoverBtn.click();
-				return;
-			}
-			getView()?.autoFill();
-		};
-
 		this.plugin.addCommand({
 			id: 'auto-fill',
 			name: t('command.autoFill'),
 			checkCallback: (checking) => {
 				const view = getView();
-				const hasPopover = !!document.querySelector('.bean-weight-popover');
-				if (!view && !hasPopover) return false;
-				if (!checking) doAutoFill();
+				const popover = getActiveWeightPopover();
+				if (!view && !popover) return false;
+				if (!checking) {
+					const popoverBtn = popover?.querySelector<HTMLButtonElement>('.bwp-auto');
+					if (popoverBtn) popoverBtn.click();
+					else view?.autoFill();
+				}
 				return true;
 			},
 		});

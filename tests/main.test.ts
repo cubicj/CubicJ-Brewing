@@ -1,9 +1,13 @@
+import { createRequire } from 'node:module';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Platform } from 'obsidian';
+import { Platform, type Command } from 'obsidian';
 import type { EquipmentSettings, GrinderConfig } from '../src/brew/types';
+import type { VaultDataService } from '../src/services/VaultDataService';
 import CubicJBrewingPlugin from '../src/main';
+import { openWeightPopover } from '../src/views/BeanWeightPopover';
 import { BrewCodeBlock } from '../src/views/BrewCodeBlock';
 import { BrewDayCodeBlock } from '../src/views/BrewDayCodeBlock';
+import { installElementPolyfills } from './helpers/obsidian-dom-polyfill';
 
 const desktopMocks = vi.hoisted(() => ({
 	acaiaOptions: [] as unknown[],
@@ -457,7 +461,7 @@ describe('plugin data delegation', () => {
 
 interface RuntimeHarness {
 	plugin: CubicJBrewingPlugin;
-	commands: Array<{ id: string; name: string; callback?: unknown; checkCallback?: unknown }>;
+	commands: Command[];
 	registerView: ReturnType<typeof vi.fn>;
 	addRibbonIcon: ReturnType<typeof vi.fn>;
 	setScaleWeightGetter: ReturnType<typeof vi.fn>;
@@ -469,12 +473,12 @@ interface RuntimeHarness {
 	saveEquipment: ReturnType<typeof vi.fn>;
 }
 
-function makeRuntimeHarness(): RuntimeHarness {
-	const commands: Array<{ id: string; name: string; callback?: unknown; checkCallback?: unknown }> = [];
+function makeRuntimeHarness(view: unknown = {}): RuntimeHarness {
+	const commands: Command[] = [];
 	let scaleWeightGetter = () => null as number | null;
 	let beforeUnload = () => {};
 	let leaves: Array<{ view: unknown }> = [];
-	const target = { view: {} };
+	const target = { view };
 	const revealLeaf = vi.fn();
 	const setViewState = vi.fn(async () => {
 		leaves = [target];
@@ -487,6 +491,8 @@ function makeRuntimeHarness(): RuntimeHarness {
 			beforeUnload = handler;
 		}),
 		removeEventListener,
+		setTimeout,
+		clearTimeout,
 	});
 	vi.stubGlobal('document', { querySelector: vi.fn(() => null) });
 
@@ -524,7 +530,7 @@ function makeRuntimeHarness(): RuntimeHarness {
 		saveEquipment,
 		getLogConfig: () => ({ enabled: true, categories: ['BLE'] }),
 		registerView,
-		addCommand: vi.fn((command: { id: string; name: string }) => {
+		addCommand: vi.fn((command: Command) => {
 			commands.push(command);
 		}),
 		addRibbonIcon,
@@ -546,6 +552,47 @@ function makeRuntimeHarness(): RuntimeHarness {
 }
 
 describe('DesktopRuntime', () => {
+	it('prefers an open pop-out weight popover and falls back to the view once it closes', async () => {
+		const { JSDOM } = createRequire(import.meta.url)('jsdom') as {
+			JSDOM: new (html: string, options: { pretendToBeVisual: boolean }) => { window: Window & typeof globalThis };
+		};
+		const { DesktopRuntime } = await import('../src/DesktopRuntime');
+		const popOut = new JSDOM('', { pretendToBeVisual: true });
+		const doc = popOut.window.document;
+		installElementPolyfills(doc);
+		const view = { autoFill: vi.fn() };
+		const harness = makeRuntimeHarness(view);
+		const runtime = new DesktopRuntime(harness.plugin);
+		await runtime.init();
+		const checkAutoFill = harness.commands.find(({ id }) => id === 'auto-fill')!.checkCallback!;
+		const anchor = doc.body.createDiv();
+		const handle = openWeightPopover(
+			anchor,
+			{ path: 'Bean.md', name: 'Bean', roaster: '', status: 'active', roastDate: null, weight: 100 },
+			{} as VaultDataService,
+			vi.fn(),
+			harness.getScaleWeight,
+		);
+
+		try {
+			const input = doc.querySelector<HTMLInputElement>('.bwp-input')!;
+			expect(checkAutoFill(true)).toBe(true);
+			expect(input.value).toBe('');
+			await runtime.activateView();
+			expect(checkAutoFill(false)).toBe(true);
+			expect(input.value).toBe('42');
+			expect(view.autoFill).not.toHaveBeenCalled();
+
+			popOut.window.dispatchEvent(new popOut.window.Event('pagehide'));
+			expect(checkAutoFill(false)).toBe(true);
+			expect(view.autoFill).toHaveBeenCalledOnce();
+		} finally {
+			handle.close();
+			popOut.window.close();
+			runtime.destroy();
+		}
+	});
+
 	it('initializes the desktop service, view, commands, ribbon, and scale getter', async () => {
 		const { DesktopRuntime } = await import('../src/DesktopRuntime');
 		const harness = makeRuntimeHarness();

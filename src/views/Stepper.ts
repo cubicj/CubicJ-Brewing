@@ -51,6 +51,7 @@ export function createStepper(
 
 	let dragStartX = 0;
 	let dragStartVal = 0;
+	let dragDoc: Document | null = null;
 	const onMove = (e: MouseEvent) => {
 		const dx = e.clientX - dragStartX;
 		const raw = dragStartVal + (dx / config.pxPerStep) * config.step;
@@ -58,30 +59,31 @@ export function createStepper(
 		update();
 	};
 	const onUp = () => {
-		document.removeEventListener('mousemove', onMove);
-		document.removeEventListener('mouseup', onUp);
+		dragDoc?.removeEventListener('mousemove', onMove);
+		dragDoc?.removeEventListener('mouseup', onUp);
+		dragDoc = null;
 		display.removeClass('is-dragging');
 	};
 	display.addEventListener('mousedown', (e: MouseEvent) => {
 		e.preventDefault();
+		if (dragDoc && dragDoc !== display.ownerDocument) onUp();
 		dragStartX = e.clientX;
 		dragStartVal = value;
 		display.addClass('is-dragging');
-		document.addEventListener('mousemove', onMove);
-		document.addEventListener('mouseup', onUp);
+		dragDoc = display.ownerDocument;
+		dragDoc.addEventListener('mousemove', onMove);
+		dragDoc.addEventListener('mouseup', onUp);
 	});
 
 	let editing = false;
 	display.addEventListener('dblclick', () => {
 		if (editing) return;
 		editing = true;
-		const input = createEl('input');
+		display.textContent = '';
+		const input = display.createEl('input', { cls: 'cubicj-stepper-input' });
 		input.type = 'number';
 		input.step = 'any';
 		input.value = String(value);
-		input.className = 'cubicj-stepper-input';
-		display.textContent = '';
-		display.appendChild(input);
 		input.focus();
 		input.select();
 		const commit = () => {

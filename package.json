@@ -22,9 +22,9 @@
     "archiver": "^7.0.1",
     "esbuild": "^0.28.0",
     "eslint": "^10.0.3",
-    "eslint-plugin-obsidianmd": "^0.4.1",
+    "eslint-plugin-obsidianmd": "^0.6.0",
     "jsdom": "^29.0.0",
-    "obsidian": "^1.13.1",
+    "obsidian": "^1.16.0",
     "typescript": "^5.0.0",
     "typescript-eslint": "^8.56.1",
     "vitest": "^4.0.18"

@@ -32,8 +32,8 @@ export default tseslint.config(
 			'obsidianmd/ui/sentence-case': [
 				'warn',
 				{
-					brands: ['Acaia', 'Pearl S', 'Bluetooth', 'BLE', 'Obsidian', 'GitHub', 'CubicJ Brewing', '°C'],
-					acronyms: ['RPM', 'MB', 'UI', '°C'],
+					brands: ['Acaia', 'Pearl S', 'Bluetooth', 'BLE', 'Obsidian', 'GitHub', 'CubicJ Brewing', '°C', 'g'],
+					acronyms: ['RPM', 'MB', '°C'],
 					enforceCamelCaseLower: true,
 				},
 			],
@@ -55,7 +55,7 @@ export default tseslint.config(
 				'warn',
 				{
 					brands: ['Acaia', 'Pearl S', 'Bluetooth', 'BLE', 'Obsidian', 'GitHub', 'CubicJ Brewing', '°C'],
-					acronyms: ['RPM', 'MB', 'UI', '°C'],
+					acronyms: ['RPM', 'MB', '°C'],
 					enforceCamelCaseLower: true,
 				},
 			],

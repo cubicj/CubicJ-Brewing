@@ -170,7 +170,7 @@ export class BrewProfileModal extends Modal {
 		this.destroyChart();
 		const chartContainer = container ?? this.contentEl.createDiv({ cls: 'brew-profile-container' });
 		chartContainer.addClass('brew-profile-container');
-		const modalHeight = height ?? Math.min(500, Math.round(window.innerHeight * 0.5));
+		const modalHeight = height ?? Math.min(500, Math.round(this.getViewportHeight() * 0.5));
 		this.chart = new BrewProfileChart(chartContainer, modalHeight, 8, true);
 		this.chart.renderStatic(points);
 
@@ -185,6 +185,10 @@ export class BrewProfileModal extends Modal {
 			capture: true,
 			passive: false,
 		});
+	}
+
+	private getViewportHeight(): number {
+		return (this.modalEl.ownerDocument.defaultView ?? window).innerHeight;
 	}
 
 	private enterChartMode(): void {
@@ -202,7 +206,7 @@ export class BrewProfileModal extends Modal {
 			void this.renderReadMode();
 		});
 
-		const chartHeight = Math.round(window.innerHeight * 0.6);
+		const chartHeight = Math.round(this.getViewportHeight() * 0.6);
 		const chartDiv = this.contentEl.createDiv();
 		this.contentEl.insertBefore(chartDiv, footer);
 		this.renderChart(this.cachedPoints, chartHeight, chartDiv);

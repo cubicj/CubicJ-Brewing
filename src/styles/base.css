@@ -58,6 +58,13 @@
 	padding-bottom: 8px;
 }
 
+.brewing-scale-data[hidden],
+.brewing-toolbar-btn[hidden],
+.brew-flow-record-nav[hidden],
+.cb-bean-repurchase-btn[hidden] {
+	display: none !important;
+}
+
 .cubicj-brewing-view .brewing-scale-controls {
 	justify-content: center;
 	border-top: none;
@@ -363,7 +370,7 @@
 }
 
 .cubicj-brewing-view .brew-accordion-body {
-	max-height: 0;
+	max-height: 0px;
 	opacity: 0;
 	overflow: hidden;
 	transition:
@@ -374,6 +381,14 @@
 
 .cubicj-brewing-view .brew-accordion-body.is-open {
 	opacity: 1;
+}
+
+.cubicj-brewing-view .brew-accordion-body.is-open.is-height-unlocked {
+	max-height: none;
+}
+
+.cubicj-brewing-view .brew-accordion-body.is-transition-paused {
+	transition: none;
 }
 
 .cubicj-brewing-view .brew-accordion-body-inner {
@@ -673,6 +688,14 @@
 .cubicj-brewing-view .brew-profile-canvas {
 	display: block;
 	border-radius: 8px;
+}
+
+.brew-profile-canvas.is-fit-width {
+	width: 100%;
+}
+
+.brew-profile-scrollable {
+	outline: none;
 }
 
 /* Saving */
@@ -1373,7 +1396,7 @@ body.is-mobile .brew-profile-chart-mode .brew-profile-footer {
 	font-weight: 500;
 }
 .dm-equip-add-btn {
-	--icon-size: var(--icon-size-s);
+	--icon-size: var(--icon-s);
 	padding: 4px;
 }
 .dm-equip-row {
@@ -1428,6 +1451,9 @@ body.is-mobile .brew-profile-chart-mode .brew-profile-footer {
 	z-index: 1;
 	background: var(--background-primary);
 	box-shadow: var(--shadow-s);
+}
+.dm-equip-row.is-reordering {
+	transition: transform 200ms ease;
 }
 .dm-equip-del-btn,
 .dm-equip-edit-btn {

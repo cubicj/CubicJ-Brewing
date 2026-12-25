@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vite
 import { installPolyfills, createContainer } from '../helpers/obsidian-dom-polyfill';
 import type { PanelMode } from '../../src/brew/BrewFlowState';
 import type { FlowStep } from '../../src/views/StepRenderers';
+import { readFileSync } from 'node:fs';
 
 vi.mock('../../src/i18n/index', () => ({
 	t: (key: string) => key,
@@ -110,6 +111,50 @@ describe('AccordionManager', () => {
 		const body = acc.container.querySelectorAll('.brew-accordion-body')[0];
 		expect(body.classList.contains('is-open')).toBe(true);
 		expect(acc.renderStep).toHaveBeenCalled();
+	});
+
+	it('animates from collapsed to measured to unlocked height and back', () => {
+		const { runFrame } = installAnimationFrameQueue();
+		const style = document.createElement('style');
+		style.textContent = readFileSync('src/styles/base.css', 'utf8');
+		document.head.appendChild(style);
+		acc.container.classList.add('cubicj-brewing-view');
+		document.body.appendChild(acc.container);
+		try {
+			acc.manager.build();
+			const body = acc.manager.getStepPanel('bean')!;
+			let scrollHeight = 120;
+			Object.defineProperty(body, 'scrollHeight', { get: () => scrollHeight });
+			const endHeightTransition = (propertyName: string) => {
+				const event = new Event('transitionend');
+				Object.defineProperty(event, 'propertyName', { value: propertyName });
+				body.dispatchEvent(event);
+			};
+
+			acc.manager.togglePanel(0);
+			expect(getComputedStyle(body).maxHeight).toBe('0px');
+			runFrame(0);
+			expect(getComputedStyle(body).maxHeight).toBe('120px');
+			endHeightTransition('max-height');
+			expect(getComputedStyle(body).maxHeight).toBe('none');
+
+			acc.manager.animateContentChange('bean', () => { scrollHeight = 160; });
+			expect(body.style.height).toBe('120px');
+			runFrame(16);
+			expect(body.style.height).toBe('160px');
+			endHeightTransition('height');
+			expect(body.style.height).toBe('');
+
+			acc.manager.togglePanel(0);
+			expect(getComputedStyle(body).maxHeight).toBe('160px');
+			runFrame(32);
+			expect(getComputedStyle(body).maxHeight).toBe('0px');
+			endHeightTransition('max-height');
+			expect(body.childElementCount).toBe(0);
+		} finally {
+			acc.container.remove();
+			style.remove();
+		}
 	});
 
 	it('togglePanel twice collapses a panel', () => {

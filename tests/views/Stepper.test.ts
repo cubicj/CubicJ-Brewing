@@ -128,6 +128,30 @@ describe('Stepper', () => {
 		expect(stepper.getValue()).toBeCloseTo(9.8, 5);
 	});
 
+	it('tracks dragging in the current document after the stepper moves windows', () => {
+		const frame = document.body.createEl('iframe');
+		const doc = frame.contentDocument!;
+		const { stepper } = makeStepper();
+		try {
+			doc.body.appendChild(stepper.el);
+			const display = stepper.el.querySelector('.cubicj-stepper-value')!;
+			const mouse = (type: string, clientX: number) =>
+				new doc.defaultView!.MouseEvent(type, { clientX, bubbles: true });
+
+			display.dispatchEvent(mouse('mousedown', 100));
+			document.dispatchEvent(mouse('mousemove', 180));
+			expect(stepper.getValue()).toBe(10);
+			doc.dispatchEvent(mouse('mousemove', 130));
+			expect(stepper.getValue()).toBeCloseTo(10.3, 5);
+			doc.dispatchEvent(mouse('mouseup', 130));
+			doc.dispatchEvent(mouse('mousemove', 150));
+			expect(stepper.getValue()).toBeCloseTo(10.3, 5);
+		} finally {
+			stepper.destroy();
+			frame.remove();
+		}
+	});
+
 	it('double-click enters edit mode, commit on blur', () => {
 		const { stepper, onChange } = makeStepper();
 		const display = stepper.el.querySelector('.cubicj-stepper-value') as HTMLElement;

@@ -13,21 +13,19 @@ interface ActiveDrag {
 }
 
 export class SortableListController<T> {
-	private abortController = new AbortController();
 	private activeDrag: ActiveDrag | null = null;
 	private active = false;
 	private disposed = false;
+	private onPointerDown = (event: PointerEvent) => this.handlePointerDown(event);
 
 	constructor(private options: SortableListControllerOptions<T>) {
-		options.listEl.addEventListener('pointerdown', (event) => this.handlePointerDown(event), {
-			signal: this.abortController.signal,
-		});
+		options.listEl.addEventListener('pointerdown', this.onPointerDown);
 	}
 
 	dispose(): void {
 		if (this.disposed) return;
 		this.disposed = true;
-		this.abortController.abort();
+		this.options.listEl.removeEventListener('pointerdown', this.onPointerDown);
 		this.activeDrag?.cancel();
 		this.activeDrag = null;
 		this.active = false;
@@ -36,6 +34,7 @@ export class SortableListController<T> {
 	private handlePointerDown(event: PointerEvent): void {
 		if (this.disposed || this.active) return;
 		const { listEl, items, renderItems, saveEquipment } = this.options;
+		const doc = listEl.ownerDocument;
 		const row = (event.target as HTMLElement).closest<HTMLElement>('.dm-equip-row');
 		if (!row || (event.target as HTMLElement).closest('.dm-equip-del-btn, .dm-equip-edit-btn')) return;
 
@@ -72,7 +71,8 @@ export class SortableListController<T> {
 			if (cleanupTimer !== undefined) window.clearTimeout(cleanupTimer);
 			row.removeEventListener('transitionend', onTransitionEnd);
 			for (const currentRow of rows) {
-				currentRow.setCssProps({ transition: '', transform: '' });
+				currentRow.removeClass('is-reordering');
+				currentRow.setCssProps({ transform: '' });
 			}
 			row.removeClass('is-dragging');
 			this.active = false;
@@ -81,8 +81,8 @@ export class SortableListController<T> {
 		};
 
 		const removeDocumentListeners = () => {
-			document.removeEventListener('pointermove', onMove);
-			document.removeEventListener('pointerup', onPointerUp);
+			doc.removeEventListener('pointermove', onMove);
+			doc.removeEventListener('pointerup', onPointerUp);
 		};
 
 		const onTransitionEnd = () => clearVisualState(true);
@@ -94,7 +94,7 @@ export class SortableListController<T> {
 				dragging = true;
 				row.addClass('is-dragging');
 				for (const currentRow of rows) {
-					if (currentRow !== row) currentRow.setCssProps({ transition: 'transform 200ms ease' });
+					if (currentRow !== row) currentRow.addClass('is-reordering');
 				}
 			}
 
@@ -115,7 +115,8 @@ export class SortableListController<T> {
 			}
 
 			const finalY = (hoverIdx - dragIdx) * stride;
-			row.setCssProps({ transition: 'transform 200ms ease', transform: `translateY(${finalY}px)` });
+			row.addClass('is-reordering');
+			row.setCssProps({ transform: `translateY(${finalY}px)` });
 
 			if (hoverIdx !== dragIdx) {
 				const [item] = items.splice(dragIdx, 1);
@@ -143,7 +144,7 @@ export class SortableListController<T> {
 			},
 		};
 
-		document.addEventListener('pointermove', onMove, { signal: this.abortController.signal });
-		document.addEventListener('pointerup', onPointerUp, { signal: this.abortController.signal });
+		doc.addEventListener('pointermove', onMove);
+		doc.addEventListener('pointerup', onPointerUp);
 	}
 }
