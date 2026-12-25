@@ -62,7 +62,7 @@
 .brewing-toolbar-btn[hidden],
 .brew-flow-record-nav[hidden],
 .cb-bean-repurchase-btn[hidden] {
-	display: none !important;
+	display: none;
 }
 
 .cubicj-brewing-view .brewing-scale-controls {

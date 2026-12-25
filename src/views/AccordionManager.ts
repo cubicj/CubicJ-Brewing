@@ -122,7 +122,7 @@ export class AccordionManager {
 				}
 				if (!wasOpen) {
 					body.classList.add('is-open');
-					body.style.maxHeight = '';
+					body.style.removeProperty('max-height');
 					const h = body.scrollHeight;
 					window.requestAnimationFrame(() => {
 						body.removeClass('is-height-unlocked');
@@ -132,7 +132,7 @@ export class AccordionManager {
 					const onOpenEnd = (e: TransitionEvent) => {
 						if (e.propertyName === 'max-height') {
 							ref.addClass('is-height-unlocked');
-							ref.style.maxHeight = '';
+							ref.style.removeProperty('max-height');
 							ref.removeEventListener('transitionend', onOpenEnd);
 							this.accordionEndListeners.delete(ref);
 						}
@@ -141,7 +141,7 @@ export class AccordionManager {
 					body.addEventListener('transitionend', onOpenEnd);
 				} else {
 					body.addClass('is-height-unlocked');
-					body.style.maxHeight = '';
+					body.style.removeProperty('max-height');
 				}
 			} else {
 				if (wasOpen) {
@@ -156,14 +156,14 @@ export class AccordionManager {
 					window.requestAnimationFrame(() => {
 						body.classList.remove('is-open');
 						body.removeClass('is-height-unlocked');
-						body.style.maxHeight = '';
+						body.style.removeProperty('max-height');
 					});
 					const ref = body;
 					const onEnd = (e: TransitionEvent) => {
 						if (e.propertyName === 'max-height') {
 							this.cleanupPanel(i);
 							ref.empty();
-							ref.style.maxHeight = '';
+							ref.style.removeProperty('max-height');
 							ref.removeEventListener('transitionend', onEnd);
 							this.accordionEndListeners.delete(ref);
 						}

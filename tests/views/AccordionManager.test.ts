@@ -151,6 +151,12 @@ describe('AccordionManager', () => {
 			expect(getComputedStyle(body).maxHeight).toBe('0px');
 			endHeightTransition('max-height');
 			expect(body.childElementCount).toBe(0);
+
+			acc.manager.togglePanel(0);
+			runFrame(48);
+			expect(getComputedStyle(body).maxHeight).toBe('160px');
+			acc.manager.update();
+			expect(getComputedStyle(body).maxHeight).toBe('none');
 		} finally {
 			acc.container.remove();
 			style.remove();
