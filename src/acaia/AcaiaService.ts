@@ -147,10 +147,12 @@ export class AcaiaService extends TypedEmitter<AcaiaEvents> {
 			this.setState('scanning');
 
 			await this.waitForPoweredOnOrThrow(myId);
+			this.assertNotStale(myId);
 			const scale = await this.scanForScaleOrThrow(myId);
+			this.assertNotStale(myId);
 			await this.finalizeConnection(myId, scale);
 		} catch (err: unknown) {
-			if (err instanceof StaleConnectionError && this.connectId !== myId) {
+			if (this.connectId !== myId) {
 				this.log(`stale connect (id=${myId}, current=${this.connectId})`);
 				return;
 			}
@@ -172,9 +174,13 @@ export class AcaiaService extends TypedEmitter<AcaiaEvents> {
 		this._scaleName = scale.localName ? resolveModelName(scale.localName) : null;
 		this._scaleAddress = scale.address;
 		this.setState('connecting');
-		await this.establishConnection(myId);
-		await this.setupNotifications(myId);
-		await this.performHandshake(myId);
+		const link = await this.establishConnection(myId);
+		await this.transport.runOnLink(link, async () => {
+			await this.setupNotifications(myId);
+			await this.performHandshake(link);
+		});
+		this.assertNotStale(myId);
+		link.throwIfAborted();
 		this.startHeartbeat();
 		this.reconnectAttempt = 0;
 		this.userDisconnected = false;
@@ -218,7 +224,6 @@ export class AcaiaService extends TypedEmitter<AcaiaEvents> {
 			this.setState('idle');
 			throw new StaleConnectionError();
 		}
-		this.log(`scale found: ${scale.localName} (${scale.address})`);
 		return scale;
 	}
 
@@ -268,7 +273,7 @@ export class AcaiaService extends TypedEmitter<AcaiaEvents> {
 		try {
 			await this.finalizeConnection(myId, scale);
 		} catch (err: unknown) {
-			if (err instanceof StaleConnectionError && this.connectId !== myId) return;
+			if (this.connectId !== myId) return;
 			if (!(err instanceof StaleConnectionError)) {
 				const msg = err instanceof Error ? err.message : String(err);
 				this.log(`connectToScale() caught: ${msg}`);
@@ -281,18 +286,17 @@ export class AcaiaService extends TypedEmitter<AcaiaEvents> {
 		}
 	}
 
-	private async establishConnection(myId: number): Promise<void> {
+	private async establishConnection(myId: number): Promise<AbortSignal> {
 		if (this.transport.peripheralState === 'connected') {
 			this.log('peripheral already connected at BLE level, disconnecting first...');
 			await this.transport.disconnectPeripheralAsync().catch(() => undefined);
+			this.assertNotStale(myId);
 		}
 
 		this.log('connectAsync...');
-		await this.transport.connectPeripheral(10000);
+		let link = await this.transport.connectPeripheral(10000);
 		this.assertNotStale(myId);
 		this.log('connectAsync done');
-
-		this.transport.watchDisconnect();
 
 		let characteristics: {
 			count: number;
@@ -314,11 +318,12 @@ export class AcaiaService extends TypedEmitter<AcaiaEvents> {
 				await new Promise((r) => window.setTimeout(r, 500));
 				this.assertNotStale(myId);
 				this.log('reconnecting for discover retry...');
-				await this.transport.connectPeripheral(10000);
+				link = await this.transport.connectPeripheral(10000);
 				this.assertNotStale(myId);
 			}
 		}
 		this.assertNotStale(myId);
+		link.throwIfAborted();
 		this.log(`discover done — ${characteristics.count} characteristics`);
 
 		if (!characteristics.ready) {
@@ -327,10 +332,12 @@ export class AcaiaService extends TypedEmitter<AcaiaEvents> {
 			);
 			this.emitError('Required BLE characteristics not found');
 			await this.transport.disconnectPeripheralAsync().catch(() => undefined);
+			this.assertNotStale(myId);
 			this.cleanupConnection();
 			this.setState('idle');
 			throw new StaleConnectionError();
 		}
+		return link;
 	}
 
 	private async setupNotifications(myId: number): Promise<void> {
@@ -341,29 +348,32 @@ export class AcaiaService extends TypedEmitter<AcaiaEvents> {
 		this.log('notify subscribed');
 	}
 
-	private async performHandshake(myId: number): Promise<void> {
-		this.assertNotStale(myId);
+	private async performHandshake(link: AbortSignal): Promise<void> {
 		this.log('sending handshake (identify + notifReq + getSettings)...');
-		await this.enqueueWrite(encodeIdentify());
-		await this.enqueueWrite(encodeNotificationRequest());
-		await this.enqueueWrite(encodeGetSettings());
+		for (const encode of [encodeIdentify, encodeNotificationRequest, encodeGetSettings]) {
+			link.throwIfAborted();
+			await this.enqueueWrite(encode());
+		}
+		link.throwIfAborted();
 		this.log('handshake sent');
 	}
 
 	async cancelConnect(): Promise<void> {
 		this.log(`cancelConnect() — state=${this._state}, connecting=${this.connecting}, id=${this.connectId}`);
-		this.connectId++;
+		const myId = ++this.connectId;
 		this.connectAborted = true;
 		this.connecting = false;
 		this.cancelReconnect();
 		this.transport.stopScanning();
 		this.cleanupConnection(false);
 		await this.transport.cancelConnection();
-		this.setState('idle');
+		if (this.connectId === myId) this.setState('idle');
 	}
 
 	disconnect(): void {
 		this.log(`disconnect() — user-initiated, state=${this._state}`);
+		this.connectId++;
+		this.connecting = false;
 		this.userDisconnected = true;
 		this.cancelReconnect();
 		this.cleanupConnection();
@@ -392,6 +402,7 @@ export class AcaiaService extends TypedEmitter<AcaiaEvents> {
 
 	async powerOff(): Promise<void> {
 		if (this._state !== 'connected') return;
+		const myId = this.connectId;
 		this.log('powerOff() — stopping heartbeat, sending power off command');
 		this.userDisconnected = true;
 		this.cancelReconnect();
@@ -407,7 +418,7 @@ export class AcaiaService extends TypedEmitter<AcaiaEvents> {
 			}
 		}
 		await new Promise((r) => window.setTimeout(r, 500));
-		this.disconnect();
+		if (this.connectId === myId) this.disconnect();
 	}
 
 	destroy(): void {

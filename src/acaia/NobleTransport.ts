@@ -33,6 +33,7 @@ export class NobleTransport {
 	private readonly onData: (data: Buffer) => void;
 	private noble: Noble | null = null;
 	private peripheral: NoblePeripheral | null = null;
+	private link: AbortController | null = null;
 	private writeChar: NobleCharacteristic | null = null;
 	private notifyChar: NobleCharacteristic | null = null;
 	private generation = 0;
@@ -155,6 +156,7 @@ export class NobleTransport {
 					}
 					this.peripheral = peripheral;
 					finish({ id: peripheral.id || peripheral.uuid, localName, address });
+					this.log(`scale found: ${localName} (${address}) — RSSI ${peripheral.rssi} dBm`);
 				} else if (SCALE_PREFIXES.includes(localName.substring(0, 5).toUpperCase())) {
 					this.log(`scan: unregistered scale skipped "${localName}" (${address})`);
 				} else {
@@ -187,7 +189,9 @@ export class NobleTransport {
 			const id = peripheral.id || peripheral.uuid;
 			if (this.collected.has(id)) return;
 			this.collected.set(id, peripheral);
-			onScale({ id, localName, address: peripheral.address || id });
+			const address = peripheral.address || id;
+			this.log(`picker scale found: ${localName} (${address}) — RSSI ${peripheral.rssi} dBm`);
+			onScale({ id, localName, address });
 		};
 		this.collectListener = listener;
 		noble.on('discover', listener);
@@ -215,59 +219,111 @@ export class NobleTransport {
 	}
 
 	async disconnectPeripheralAsync(): Promise<void> {
+		this.endLink();
 		if (!this.peripheral) return;
 		await this.peripheral.disconnectAsync();
 	}
 
-	connectPeripheral(timeoutMs: number): Promise<void> {
-		if (!this.peripheral) return Promise.reject(new Error('No peripheral selected'));
+	async connectPeripheral(timeoutMs: number): Promise<AbortSignal> {
 		const peripheral = this.peripheral;
-		const timer = window.setTimeout(() => {
-			try {
-				peripheral.disconnect();
-			} catch (error) {
-				void error;
-			}
-		}, timeoutMs);
-		return peripheral.connectAsync().finally(() => window.clearTimeout(timer));
-	}
-
-	watchDisconnect(): void {
-		this.peripheral?.once('disconnect', this.onDisconnect);
-	}
-
-	discoverCharacteristics(timeoutMs: number): Promise<DiscoveredCharacteristics> {
-		if (!this.peripheral) return Promise.reject(new Error('No peripheral selected'));
-		const peripheral = this.peripheral;
+		if (!peripheral) throw new Error('No peripheral selected');
 		const generation = this.generation;
 		const timer = window.setTimeout(() => {
+			if (generation !== this.generation || peripheral !== this.peripheral) return;
 			try {
 				peripheral.disconnect();
 			} catch (error) {
 				void error;
 			}
 		}, timeoutMs);
-		return peripheral
-			.discoverSomeServicesAndCharacteristicsAsync([], [WRITE_UUID, NOTIFY_UUID])
-			.then(({ characteristics }) => {
-				if (generation !== this.generation || peripheral !== this.peripheral) {
-					return {
-						count: characteristics.length,
-						writeAvailable: false,
-						notifyAvailable: false,
-						ready: false,
-					};
-				}
-				this.writeChar = characteristics.find((characteristic) => characteristic.uuid === WRITE_UUID) ?? null;
-				this.notifyChar = characteristics.find((characteristic) => characteristic.uuid === NOTIFY_UUID) ?? null;
-				return {
-					count: characteristics.length,
-					writeAvailable: this.writeChar !== null,
-					notifyAvailable: this.notifyChar !== null,
-					ready: this.writeChar !== null && this.notifyChar !== null,
+		try {
+			await peripheral.connectAsync();
+		} finally {
+			window.clearTimeout(timer);
+		}
+		if (generation !== this.generation || peripheral !== this.peripheral) {
+			throw new Error('Connection aborted (stale)');
+		}
+		const link = new AbortController();
+		this.link = link;
+		const disconnected = (reason = 'unknown') => {
+			if (this.link !== link || link.signal.aborted) return;
+			link.abort(new Error(`Disconnected ${reason}`));
+			this.onDisconnect();
+		};
+		peripheral.once('disconnect', disconnected);
+		link.signal.addEventListener('abort', () => peripheral.removeListener('disconnect', disconnected), {
+			once: true,
+		});
+		return link.signal;
+	}
+
+	async runOnLink(signal: AbortSignal, operation: () => Promise<void>): Promise<void> {
+		signal.throwIfAborted();
+		let onAbort!: () => void;
+		try {
+			await new Promise<void>((resolve, reject) => {
+				onAbort = () => {
+					const reason: unknown = signal.reason;
+					reject(reason instanceof Error ? reason : new Error(String(reason)));
 				};
-			})
-			.finally(() => window.clearTimeout(timer));
+				signal.addEventListener('abort', onAbort, { once: true });
+				void operation().then(resolve, reject);
+			});
+		} finally {
+			signal.removeEventListener('abort', onAbort);
+		}
+	}
+
+	async discoverCharacteristics(timeoutMs: number): Promise<DiscoveredCharacteristics> {
+		const peripheral = this.peripheral;
+		if (!peripheral) throw new Error('No peripheral selected');
+		const generation = this.generation;
+		const signal = this.link?.signal;
+		signal?.throwIfAborted();
+		let phase = 'services';
+		const onServices = (services: unknown[], error?: unknown) => {
+			if (!error && services.length > 0) phase = 'characteristics';
+		};
+		peripheral.on('servicesDiscover', onServices);
+		const timer = window.setTimeout(() => {
+			if (generation !== this.generation || peripheral !== this.peripheral) return;
+			try {
+				peripheral.disconnect();
+			} catch (error) {
+				void error;
+			}
+		}, timeoutMs);
+		const stopObserving = () => {
+			peripheral.removeListener('servicesDiscover', onServices);
+			window.clearTimeout(timer);
+		};
+		signal?.addEventListener('abort', stopObserving, { once: true });
+		try {
+			const { characteristics } = await peripheral.discoverSomeServicesAndCharacteristicsAsync(
+				[],
+				[WRITE_UUID, NOTIFY_UUID],
+			);
+			if (generation !== this.generation || peripheral !== this.peripheral) {
+				return { count: characteristics.length, writeAvailable: false, notifyAvailable: false, ready: false };
+			}
+			this.writeChar = characteristics.find((characteristic) => characteristic.uuid === WRITE_UUID) ?? null;
+			this.notifyChar = characteristics.find((characteristic) => characteristic.uuid === NOTIFY_UUID) ?? null;
+			const writeAvailable = this.writeChar !== null;
+			const notifyAvailable = this.notifyChar !== null;
+			const ready = writeAvailable && notifyAvailable;
+			if (!ready) this.log('discovery failed while listing characteristics: required characteristics missing');
+			return { count: characteristics.length, writeAvailable, notifyAvailable, ready };
+		} catch (error: unknown) {
+			if (generation === this.generation) {
+				const message = error instanceof Error ? error.message : String(error);
+				this.log(`discovery failed while listing ${phase}: ${message}`);
+			}
+			throw error;
+		} finally {
+			signal?.removeEventListener('abort', stopObserving);
+			stopObserving();
+		}
 	}
 
 	async subscribe(timeoutMs: number): Promise<void> {
@@ -315,6 +371,7 @@ export class NobleTransport {
 	}
 
 	disconnectSync(): void {
+		this.endLink();
 		this.generation++;
 		this.stopScanning();
 		this.stopCollectScan();
@@ -333,6 +390,12 @@ export class NobleTransport {
 			}
 			this.peripheral = null;
 		}
+	}
+
+	private endLink(): void {
+		const link = this.link;
+		this.link = null;
+		link?.abort(new Error('Connection aborted (stale)'));
 	}
 
 	dispose(): void {
